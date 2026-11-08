@@ -4,7 +4,9 @@ DB_NAME = "university.db"
 
 
 def get_connection():
-    return sqlite3.connect(DB_NAME)
+    conn = sqlite3.connect(DB_NAME)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 def create_tables():
@@ -52,6 +54,12 @@ def create_tables():
     """)
 
     cursor.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_unique_student_course
+        ON Enrollments(student_id, course_id)
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS Roles (
             role_id INTEGER PRIMARY KEY AUTOINCREMENT,
             role_name TEXT UNIQUE NOT NULL,
@@ -68,6 +76,12 @@ def create_tables():
             FOREIGN KEY (user_id) REFERENCES Users(user_id),
             FOREIGN KEY (role_id) REFERENCES Roles(role_id)
         )
+    """)
+
+    cursor.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS
+        idx_unique_user_role
+        ON UserRoles(user_id, role_id)
     """)
 
     conn.commit()
