@@ -120,17 +120,17 @@ def insert_sample_data():
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (2, "Instructor", 1)
+        (2, "Instructor", None)
     )
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (3, "Registrar", 2)
+        (3, "Registrar", None)
     )
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (4, "Security Administrator", 3)
+        (4, "Security Administrator", None)
     )
 
     # Assign roles
