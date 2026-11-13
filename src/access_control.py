@@ -1,7 +1,4 @@
-"""Secure University Database RBAC, stage 2: read-only resource authorization.
-
-This is a teaching/project development snapshot, not the final integration.
-All database mutations are performed by the application, not this module.
+"""Secure University Database RBAC module
 """
 
 from database import get_connection
@@ -121,35 +118,119 @@ def _enrollment_exists(conn, user_id, context):
             and _exists(conn, "SELECT 1 FROM Enrollments WHERE enrollment_id = ?", (enrollment_id,)))
 
 
-# Only the read operations are enforceable in this stage.
+def _assigned_grade(conn, user_id, context):
+    enrollment_id = context.get("enrollment_id")
+    return (_keys(context, "enrollment_id") and _valid_id(enrollment_id)
+            and _exists(conn, """
+                SELECT 1 FROM Enrollments e
+                JOIN Courses c ON c.course_id = e.course_id
+                WHERE e.enrollment_id = ? AND c.instructor_user_id = ?
+            """, (enrollment_id, user_id)))
+
+
+def _new_enrollment(conn, user_id, context):
+    student_id = context.get("student_id")
+    course_id = context.get("course_id")
+    return (_keys(context, "student_id", "course_id")
+            and _valid_id(student_id) and _valid_id(course_id)
+            and _exists(conn, "SELECT 1 FROM Students WHERE student_id = ?", (student_id,))
+            and _exists(conn, "SELECT 1 FROM Courses WHERE course_id = ?", (course_id,))
+            and not _exists(conn,
+                            "SELECT 1 FROM Enrollments WHERE student_id = ? AND course_id = ?",
+                            (student_id, course_id)))
+
+
+def _instructor_assignment(conn, user_id, context):
+    """Validate instructor targets. course_id is optional *only* at course creation.
+
+    On course creation the handler must check BOTH course:create and
+    course:assign_instructor before writing a non-NULL instructor_user_id.
+    Existing courses must supply course_id. None means unassign instructor.
+    """
+    has_course = _keys(context, "course_id", "instructor_user_id")
+    at_create = _keys(context, "instructor_user_id")
+    if not (has_course or at_create):
+        return False
+    course_id = context.get("course_id")
+    instructor_id = context.get("instructor_user_id")
+    if has_course and not (_valid_id(course_id) and _exists(conn,
+            "SELECT 1 FROM Courses WHERE course_id = ?", (course_id,))):
+        return False
+    if instructor_id is None:
+        return True
+    return (_valid_id(instructor_id) and _exists(conn, """
+        SELECT 1 FROM Users u
+        JOIN UserRoles ur ON ur.user_id = u.user_id
+        JOIN Roles r ON r.role_id = ur.role_id
+        WHERE u.user_id = ? AND r.role_name = 'Instructor'
+    """, (instructor_id,)))
+
+
+def _role_target(conn, actor_id, context):
+    target_id = context.get("target_user_id")
+    role_name = context.get("role_name")
+    return (_keys(context, "target_user_id", "role_name")
+            and _valid_id(target_id) and target_id != actor_id
+            and isinstance(role_name, str) and role_name in ROLE_PERMISSIONS
+            and _exists(conn, "SELECT 1 FROM Users WHERE user_id = ?", (target_id,))
+            and _exists(conn, "SELECT 1 FROM Roles WHERE role_name = ?", (role_name,)))
+
+
+def _role_to_assign(conn, actor_id, context):
+    if not _role_target(conn, actor_id, context):
+        return False
+    return not _exists(conn, """
+        SELECT 1 FROM UserRoles ur JOIN Roles r ON r.role_id = ur.role_id
+        WHERE ur.user_id = ? AND r.role_name = ?
+    """, (context["target_user_id"], context["role_name"]))
+
+
+def _role_to_revoke(conn, actor_id, context):
+    if not _role_target(conn, actor_id, context):
+        return False
+    return _exists(conn, """
+        SELECT 1 FROM UserRoles ur JOIN Roles r ON r.role_id = ur.role_id
+        WHERE ur.user_id = ? AND r.role_name = ?
+    """, (context["target_user_id"], context["role_name"]))
+
+
+# Every operation has an explicit resource-validation policy.
 PERMISSION_CHECKS = {
-    # Student and registrar: read-only student data
     "student:read_own": _own_student,
     "student:read_in_assigned_course": _student_in_assigned_course,
     "student:list": _no_resource,
     "student:read_all": _student_exists,
+    "student:create": _no_resource,
+    "student:update": _student_exists,
+    "student:delete": _student_exists,
 
-    # Course discovery and scoped viewing
     "course:list": _no_resource,
     "course:read_enrolled": _enrolled_course,
     "course:read_assigned": _assigned_course,
     "course:read_all": _course_exists,
+    "course:create": _no_resource,
+    "course:update": _course_exists,
+    "course:delete": _course_exists,
+    "course:assign_instructor": _instructor_assignment,
 
-    # Enrollment views
     "enrollment:read_own": _own_student,
     "enrollment:read_all": _no_resource,
     "enrollment:read_one": _enrollment_exists,
+    "enrollment:create": _new_enrollment,
+    "enrollment:delete": _enrollment_exists,
     "roster:read_assigned": _assigned_course,
 
-    # Grade views
     "grade:read_own": _own_student,
     "grade:read_assigned_course": _assigned_course,
+    "grade:update_assigned_course": _assigned_grade,
     "grade:read_all": _no_resource,
     "grade:read_one": _enrollment_exists,
+    "grade:update_all": _enrollment_exists,
 
-    # Administrative metadata only
     "users:list_basic": _no_resource,
     "roles:read": _no_resource,
+    "roles:assign": _role_to_assign,
+    "roles:revoke": _role_to_revoke,
 }
 
 
@@ -169,7 +250,7 @@ def _permissions_from_connection(conn, user_id):
 
 
 def get_permissions(user_id, *, connection=None):
-    """Return direct permissions from CURRENT UserRoles assignments"""
+    """Return direct permissions from CURRENT UserRoles assignments (no inheritance)."""
     if not _valid_id(user_id):
         return set()
     if connection is not None:
