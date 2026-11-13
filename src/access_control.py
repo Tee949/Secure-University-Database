@@ -1,4 +1,4 @@
-"""Secure University Database RBAC module
+"""Authorization for the Secure University Database (No inheritance yet)
 """
 
 from database import get_connection
@@ -45,6 +45,52 @@ ROLE_PERMISSIONS = {
         "roles:assign",
         "roles:revoke",
     },
+}
+
+
+MENU_ACTIONS = {
+    # Student
+    "view_my_record": {"label": "View my student record", "permission": "student:read_own"},
+    "view_my_enrollments": {"label": "View my enrollments", "permission": "enrollment:read_own"},
+    "view_my_grades": {"label": "View my grades", "permission": "grade:read_own"},
+    "browse_courses": {"label": "Browse courses", "permission": "course:list"},
+    "view_enrolled_course": {"label": "View one of my courses", "permission": "course:read_enrolled"},
+
+    # Instructor
+    "view_assigned_course": {"label": "View a course I teach", "permission": "course:read_assigned"},
+    "view_course_roster": {"label": "View roster for a course I teach", "permission": "roster:read_assigned"},
+    "view_student_in_course": {"label": "View student course details", "permission": "student:read_in_assigned_course"},
+    "view_course_grades": {"label": "View grades for a course I teach", "permission": "grade:read_assigned_course"},
+    "update_course_grade": {"label": "Update grade in a course I teach", "permission": "grade:update_assigned_course"},
+
+    # Registrar: student records
+    "list_student_records": {"label": "List student records", "permission": "student:list"},
+    "view_student_records": {"label": "View a student record", "permission": "student:read_all"},
+    "create_student_record": {"label": "Create student record", "permission": "student:create"},
+    "update_student_record": {"label": "Update student record", "permission": "student:update"},
+    "delete_student_record": {"label": "Delete student record", "permission": "student:delete"},
+
+    # Registrar: courses and instructor assignment
+    "view_course": {"label": "View course details", "permission": "course:read_all"},
+    "create_course": {"label": "Create course", "permission": "course:create"},
+    "update_course": {"label": "Update course details", "permission": "course:update"},
+    "delete_course": {"label": "Delete course", "permission": "course:delete"},
+    "assign_instructor": {"label": "Assign or remove course instructor", "permission": "course:assign_instructor"},
+
+    # Registrar: enrollments and grades
+    "view_enrollments": {"label": "List all enrollments", "permission": "enrollment:read_all"},
+    "view_enrollment": {"label": "View enrollment details", "permission": "enrollment:read_one"},
+    "add_enrollment": {"label": "Enroll student in course", "permission": "enrollment:create"},
+    "delete_enrollment": {"label": "Remove student enrollment", "permission": "enrollment:delete"},
+    "view_all_grades": {"label": "List all grades", "permission": "grade:read_all"},
+    "view_grade": {"label": "View a grade", "permission": "grade:read_one"},
+    "update_grade": {"label": "Update or clear a grade", "permission": "grade:update_all"},
+
+    # Security administrator
+    "list_users_for_roles": {"label": "List user IDs and usernames", "permission": "users:list_basic"},
+    "view_role_assignments": {"label": "View role assignments", "permission": "roles:read"},
+    "assign_role": {"label": "Assign user role", "permission": "roles:assign"},
+    "revoke_role": {"label": "Revoke user role", "permission": "roles:revoke"},
 }
 
 
@@ -194,7 +240,6 @@ def _role_to_revoke(conn, actor_id, context):
     """, (context["target_user_id"], context["role_name"]))
 
 
-# Every operation has an explicit resource-validation policy.
 PERMISSION_CHECKS = {
     "student:read_own": _own_student,
     "student:read_in_assigned_course": _student_in_assigned_course,
@@ -297,4 +342,34 @@ def check_access(user_id, permission, *, connection=None, **context):
 def require_access(user_id, permission, *, connection=None, **context):
     """Raise PermissionError if role/resource policy denies the operation."""
     if not check_access(user_id, permission, connection=connection, **context):
+        raise PermissionError("Access denied")
+
+
+def get_menu_options(user_id, *, connection=None):
+    """Return allowed menu metadata, not executable handlers.
+
+    Some menu actions still require a target resource to pass check_access.
+    """
+    permissions = get_permissions(user_id, connection=connection)
+    return [
+        {"id": action_id, "label": config["label"]}
+        for action_id, config in MENU_ACTIONS.items()
+        if config["permission"] in permissions
+        and config["permission"] in PERMISSION_CHECKS
+    ]
+
+
+def check_menu_action(user_id, action_id, *, connection=None, **context):
+    """Check a selected menu action AND its specific resource context."""
+    if not isinstance(action_id, str):
+        return False
+    action = MENU_ACTIONS.get(action_id)
+    if action is None:
+        return False
+    return check_access(user_id, action["permission"], connection=connection, **context)
+
+
+def require_menu_action(user_id, action_id, *, connection=None, **context):
+    """Require authorization before running an application operation."""
+    if not check_menu_action(user_id, action_id, connection=connection, **context):
         raise PermissionError("Access denied")
