@@ -6,10 +6,9 @@ import base64
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-#input the file directory of the secret.key file
-# Store the encryption key separately from the database
-KEY_FILE = Path(__file__).with_name("secret.key")
 
+# Store the encryption key separately from the database
+KEY_FILE = Path(__file__).resolve().parent.parent / "Project_keys" / "secret.key"
 
 # Generate a 256-bit AES key
 def generate_key():
@@ -34,7 +33,6 @@ def load_key():
 
     return key
 
-
 # Encrypt a database field
 def encrypt_field(value, key, context):
     if value is None:
@@ -51,10 +49,9 @@ def encrypt_field(value, key, context):
         context.encode("utf-8")
     )
 
-    # Combine nonce and ciphertext
     token = nonce + encrypted
 
-    # Convert to Base64 for SQLite TEXT storage
+    # Convert to Base64 then to string for SQLite storage
     return base64.b64encode(token).decode("utf-8")
 
 
@@ -65,11 +62,11 @@ def decrypt_field(token, key, context):
 
     aes = AESGCM(key)
 
-    # Decode Base64
+    # check if the token is valid Base64
     encrypted_data = base64.b64decode(token, validate=True)
 
     # Extract nonce and ciphertext
-    if len(encrypted_data) < 28:
+    if len(encrypted_data) <= 28:
         raise ValueError("Invalid encrypted data.")
 
     nonce = encrypted_data[:12]
