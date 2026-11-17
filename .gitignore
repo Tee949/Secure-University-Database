@@ -82,10 +82,6 @@ target/
 profile_default/
 ipython_config.py
 
-#Secrets
-Secret.key
-*.key
-
 
 # pyenv
 #   For a library or package, you might want to ignore these files since the code is
@@ -225,3 +221,10 @@ __marimo__/
 # Local Database files
 university.db
 university_backup.db
+
+#secret-keys
+Project_keys/
+secret.key
+*.key
+*.db
+__pycache__/
