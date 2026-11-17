@@ -81,4 +81,3 @@ def decrypt_field(token, key, context):
 
     return decrypted.decode("utf-8")
 
-#One important detail: secret.key must be backed up securely and must never be committed to Git. Add this to your .gitignore:
