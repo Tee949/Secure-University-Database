@@ -17,7 +17,6 @@ ROLE_PERMISSIONS = {
         "roster:read_assigned",
         "student:read_in_assigned_course",
         "grade:read_assigned_course",
-        "grade:update_assigned_course",
     },
     "Instructor": {
         "course:list",
@@ -77,7 +76,7 @@ MENU_ACTIONS = {
     "view_course_roster": {"label": "View roster for an assigned course", "permission": "roster:read_assigned"},
     "view_student_in_course": {"label": "View student course details", "permission": "student:read_in_assigned_course"},
     "view_course_grades": {"label": "View grades for an assigned course", "permission": "grade:read_assigned_course"},
-    "update_course_grade": {"label": "Update grade in an assigned course", "permission": "grade:update_assigned_course"},
+    "update_course_grade": {"label": "Update grade in a course I teach", "permission": "grade:update_assigned_course"},
     "view_course_tas": {"label": "View TAs assigned to my course", "permission": "ta:read_course"},
     "assign_course_ta": {"label": "Assign TA to my course", "permission": "ta:assign_course"},
     "remove_course_ta": {"label": "Remove TA from my course", "permission": "ta:remove_course"},
@@ -245,7 +244,7 @@ def _assigned_grade(conn, user_id, context):
     return (
         row is not None
         and row[1] != user_id
-        and _teaches_or_assists(conn, user_id, row[0])
+        and _instructor_course(conn, user_id, row[0])
     )
 
 

@@ -84,6 +84,16 @@ def create_tables():
         ON UserRoles(user_id, role_id)
     """)
 
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS TAAssignments (
+            ta_user_id INTEGER NOT NULL,
+            course_id INTEGER NOT NULL,
+            PRIMARY KEY (ta_user_id, course_id),
+            FOREIGN KEY (ta_user_id) REFERENCES Users(user_id),
+            FOREIGN KEY (course_id) REFERENCES Courses(course_id)
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -132,6 +142,27 @@ def insert_sample_data():
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
         (4, "Security Administrator", None)
     )
+
+    cursor.execute("""
+        INSERT OR IGNORE INTO Roles (role_name, parent_role_id)
+        SELECT 'Teaching Assistant', role_id
+        FROM Roles WHERE role_name = 'Student'
+    """)
+
+    cursor.execute("""
+        UPDATE Roles SET parent_role_id = NULL
+        WHERE role_name IN (
+            'Student', 'Instructor', 'Registrar', 'Security Administrator'
+        )
+    """)
+
+    cursor.execute("""
+        UPDATE Roles
+        SET parent_role_id = (
+            SELECT role_id FROM Roles WHERE role_name = 'Student'
+        )
+        WHERE role_name = 'Teaching Assistant'
+    """)
 
     # Assign roles
     cursor.execute(
