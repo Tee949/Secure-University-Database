@@ -12,6 +12,13 @@ ROLE_PERMISSIONS = {
         "course:list",
         "course:read_enrolled",
     },
+    "Teaching Assistant": {
+        "course:read_assigned",
+        "roster:read_assigned",
+        "student:read_in_assigned_course",
+        "grade:read_assigned_course",
+        "grade:update_assigned_course",
+    },
     "Instructor": {
         "course:list",
         "course:read_assigned",
@@ -19,6 +26,9 @@ ROLE_PERMISSIONS = {
         "student:read_in_assigned_course",
         "grade:read_assigned_course",
         "grade:update_assigned_course",
+        "ta:read_course",
+        "ta:assign_course",
+        "ta:remove_course",
     },
     "Registrar": {
         "student:list",
@@ -48,6 +58,14 @@ ROLE_PERMISSIONS = {
     },
 }
 
+ROLE_PARENTS = {
+    "Student": None,
+    "Teaching Assistant": "Student",
+    "Instructor": None,
+    "Registrar": None,
+    "Security Administrator": None,
+}
+
 
 MENU_ACTIONS = {
     "view_my_record": {"label": "View my student record", "permission": "student:read_own"},
@@ -55,11 +73,14 @@ MENU_ACTIONS = {
     "view_my_grades": {"label": "View my grades", "permission": "grade:read_own"},
     "browse_courses": {"label": "Browse courses", "permission": "course:list"},
     "view_enrolled_course": {"label": "View one of my courses", "permission": "course:read_enrolled"},
-    "view_assigned_course": {"label": "View a course I teach", "permission": "course:read_assigned"},
-    "view_course_roster": {"label": "View roster for a course I teach", "permission": "roster:read_assigned"},
+    "view_assigned_course": {"label": "View an assigned course", "permission": "course:read_assigned"},
+    "view_course_roster": {"label": "View roster for an assigned course", "permission": "roster:read_assigned"},
     "view_student_in_course": {"label": "View student course details", "permission": "student:read_in_assigned_course"},
-    "view_course_grades": {"label": "View grades for a course I teach", "permission": "grade:read_assigned_course"},
-    "update_course_grade": {"label": "Update grade in a course I teach", "permission": "grade:update_assigned_course"},
+    "view_course_grades": {"label": "View grades for an assigned course", "permission": "grade:read_assigned_course"},
+    "update_course_grade": {"label": "Update grade in an assigned course", "permission": "grade:update_assigned_course"},
+    "view_course_tas": {"label": "View TAs assigned to my course", "permission": "ta:read_course"},
+    "assign_course_ta": {"label": "Assign TA to my course", "permission": "ta:assign_course"},
+    "remove_course_ta": {"label": "Remove TA from my course", "permission": "ta:remove_course"},
     "list_student_records": {"label": "List student records", "permission": "student:list"},
     "view_student_records": {"label": "View a student record", "permission": "student:read_all"},
     "create_student_record": {"label": "Create student record", "permission": "student:create"},
@@ -124,16 +145,49 @@ def _own_student(conn, user_id, context):
     )
 
 
-def _student_in_assigned_course(conn, user_id, context):
-    student_id = _resource_id(context, "student_id")
-    return student_id is not None and _exists(
+def _teaches_or_assists(conn, user_id, course_id):
+    if _exists(
+        conn,
+        "SELECT 1 FROM Courses WHERE course_id = ? AND instructor_user_id = ?",
+        (course_id, user_id),
+    ):
+        return True
+
+    if not _exists(
+        conn,
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TAAssignments'",
+    ):
+        return False
+
+    return _exists(
         conn,
         """
-        SELECT 1 FROM Enrollments e
-        JOIN Courses c ON c.course_id = e.course_id
-        WHERE e.student_id = ? AND c.instructor_user_id = ?
+        SELECT 1 FROM TAAssignments t
+        JOIN UserRoles ur ON ur.user_id = t.ta_user_id
+        JOIN Roles r ON r.role_id = ur.role_id
+        WHERE t.course_id = ? AND t.ta_user_id = ?
+          AND r.role_name = 'Teaching Assistant'
         """,
-        (student_id, user_id),
+        (course_id, user_id),
+    )
+
+
+def _student_in_assigned_course(conn, user_id, context):
+    if not _keys(context, "student_id", "course_id"):
+        return False
+
+    student_id = context["student_id"]
+    course_id = context["course_id"]
+    if not _valid_id(student_id) or not _valid_id(course_id):
+        return False
+
+    return (
+        _teaches_or_assists(conn, user_id, course_id)
+        and _exists(
+            conn,
+            "SELECT 1 FROM Enrollments WHERE student_id = ? AND course_id = ?",
+            (student_id, course_id),
+        )
     )
 
 
@@ -148,11 +202,7 @@ def _course_exists(conn, user_id, context):
 
 def _assigned_course(conn, user_id, context):
     course_id = _resource_id(context, "course_id")
-    return course_id is not None and _exists(
-        conn,
-        "SELECT 1 FROM Courses WHERE course_id = ? AND instructor_user_id = ?",
-        (course_id, user_id),
-    )
+    return course_id is not None and _teaches_or_assists(conn, user_id, course_id)
 
 
 def _enrolled_course(conn, user_id, context):
@@ -179,14 +229,23 @@ def _enrollment_exists(conn, user_id, context):
 
 def _assigned_grade(conn, user_id, context):
     enrollment_id = _resource_id(context, "enrollment_id")
-    return enrollment_id is not None and _exists(
-        conn,
+    if enrollment_id is None:
+        return False
+
+    row = conn.execute(
         """
-        SELECT 1 FROM Enrollments e
-        JOIN Courses c ON c.course_id = e.course_id
-        WHERE e.enrollment_id = ? AND c.instructor_user_id = ?
+        SELECT e.course_id, s.user_id
+        FROM Enrollments e
+        JOIN Students s ON s.student_id = e.student_id
+        WHERE e.enrollment_id = ?
         """,
-        (enrollment_id, user_id),
+        (enrollment_id,),
+    ).fetchone()
+
+    return (
+        row is not None
+        and row[1] != user_id
+        and _teaches_or_assists(conn, user_id, row[0])
     )
 
 
@@ -244,6 +303,72 @@ def _instructor_assignment(conn, user_id, context):
         """,
         (instructor_id,),
     )
+
+
+def _has_ta_table(conn):
+    return _exists(
+        conn,
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'TAAssignments'",
+    )
+
+
+def _instructor_course(conn, instructor_id, course_id):
+    return _valid_id(course_id) and _exists(
+        conn,
+        "SELECT 1 FROM Courses WHERE course_id = ? AND instructor_user_id = ?",
+        (course_id, instructor_id),
+    )
+
+
+def _ta_course_roster(conn, instructor_id, context):
+    course_id = _resource_id(context, "course_id")
+    return (
+        course_id is not None
+        and _instructor_course(conn, instructor_id, course_id)
+        and _has_ta_table(conn)
+    )
+
+
+def _ta_course_assignment(conn, instructor_id, context, *, removing=False):
+    if not _keys(context, "course_id", "ta_user_id") or not _has_ta_table(conn):
+        return False
+
+    course_id = context["course_id"]
+    ta_user_id = context["ta_user_id"]
+
+    if not _valid_id(ta_user_id) or ta_user_id == instructor_id:
+        return False
+
+    if not _instructor_course(conn, instructor_id, course_id):
+        return False
+
+    eligible = _exists(
+        conn,
+        """
+        SELECT 1 FROM Students s
+        JOIN UserRoles ur ON ur.user_id = s.user_id
+        JOIN Roles r ON r.role_id = ur.role_id
+        WHERE s.user_id = ? AND r.role_name = 'Teaching Assistant'
+        """,
+        (ta_user_id,),
+    )
+    if not eligible:
+        return False
+
+    assigned = _exists(
+        conn,
+        "SELECT 1 FROM TAAssignments WHERE ta_user_id = ? AND course_id = ?",
+        (ta_user_id, course_id),
+    )
+    return assigned if removing else not assigned
+
+
+def _ta_to_assign(conn, instructor_id, context):
+    return _ta_course_assignment(conn, instructor_id, context)
+
+
+def _ta_to_remove(conn, instructor_id, context):
+    return _ta_course_assignment(conn, instructor_id, context, removing=True)
 
 
 def _role_target(conn, actor_id, context):
@@ -312,6 +437,9 @@ PERMISSION_CHECKS = {
     "course:update": _course_exists,
     "course:delete": _course_exists,
     "course:assign_instructor": _instructor_assignment,
+    "ta:read_course": _ta_course_roster,
+    "ta:assign_course": _ta_to_assign,
+    "ta:remove_course": _ta_to_remove,
 
     "enrollment:read_own": _own_student,
     "enrollment:read_all": _no_resource,
@@ -335,25 +463,46 @@ PERMISSION_CHECKS = {
 
 
 def _permissions_from_connection(conn, user_id):
+    if not _valid_id(user_id):
+        return set()
+
     rows = conn.execute(
-        """
-        SELECT r.role_name FROM UserRoles ur
-        JOIN Roles r ON r.role_id = ur.role_id
-        WHERE ur.user_id = ?
-        """,
-        (user_id,),
+        "SELECT role_id, role_name, parent_role_id FROM Roles"
+    ).fetchall()
+    roles = {role_id: (name, parent_id) for role_id, name, parent_id in rows}
+
+    assignments = conn.execute(
+        "SELECT role_id FROM UserRoles WHERE user_id = ?", (user_id,)
     ).fetchall()
 
     permissions = set()
+    for (role_id,) in assignments:
+        current_id = role_id
+        visited = set()
+        while current_id is not None:
+            if current_id in visited or current_id not in roles:
+                return set()
+            visited.add(current_id)
 
-    for (role_name,) in rows:
-        permissions.update(ROLE_PERMISSIONS.get(role_name, set()))
+            role_name, parent_id = roles[current_id]
+            if role_name not in ROLE_PERMISSIONS or role_name not in ROLE_PARENTS:
+                return set()
+
+            expected_parent = ROLE_PARENTS[role_name]
+            if expected_parent is None:
+                if parent_id is not None:
+                    return set()
+            elif parent_id not in roles or roles[parent_id][0] != expected_parent:
+                return set()
+
+            permissions.update(ROLE_PERMISSIONS[role_name])
+            current_id = parent_id
 
     return permissions
 
 
 def get_permissions(user_id):
-    """Return the permissions currently assigned to a user."""
+    """Return direct and inherited permissions from current role assignments."""
     if not _valid_id(user_id):
         return set()
 
@@ -380,6 +529,7 @@ def check_access(user_id, permission, *, connection=None, **context):
     Examples:
         check_access(1, "grade:read_own", student_id=1)
         check_access(2, "grade:update_assigned_course", enrollment_id=1)
+        check_access(2, "student:read_in_assigned_course", student_id=1, course_id=1)
         check_access(3, "course:assign_instructor", course_id=1, instructor_user_id=2)
     """
     if not _valid_id(user_id) or not isinstance(permission, str):
