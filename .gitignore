@@ -225,3 +225,9 @@ __marimo__/
 # Local Database files
 university.db
 university_backup.db
+
+Project_keys/
+secret.key
+*.key
+*.db
+__pycache__/

@@ -9,6 +9,7 @@ def get_connection():
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
+
 def create_tables():
     conn = get_connection()
     cursor = conn.cursor()
@@ -121,17 +122,17 @@ def insert_sample_data():
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (2, "Instructor", 1)
+        (2, "Instructor", None)
     )
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (3, "Registrar", 2)
+        (3, "Registrar", None)
     )
 
     cursor.execute(
         "INSERT OR IGNORE INTO Roles (role_id, role_name, parent_role_id) VALUES (?, ?, ?)",
-        (4, "Security Administrator", 3)
+        (4, "Security Administrator", None)
     )
 
     # Assign roles
@@ -158,16 +159,15 @@ def insert_sample_data():
     # Add student profile
     student_id = 1
     cursor.execute(
-        """
-        INSERT OR IGNORE INTO Students
-        (student_id, user_id, full_name, email, program)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (student_id, 1, 
-         enc.encrypt_field("Sample Student", key, f"students:{student_id}:full_name"), 
-         enc.encrypt_field("student1@university.ca", key, f"students:{student_id}:email"), 
-         enc.encrypt_field("Computer Science", key, f"students:{student_id}:program"))
-    )
+            """
+            INSERT OR IGNORE INTO Students
+            (student_id, user_id, full_name, email, program)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (student_id, 1,"sample student", 
+             enc.encrypt_field("student1@university.ca", key, f"students:{student_id}:email"), 
+             enc.encrypt_field("Computer Science", key, f"students:{student_id}:program"))
+        )
 
     # Add course
     cursor.execute(
@@ -181,7 +181,6 @@ def insert_sample_data():
 
     # Add enrollment
     enrollment_id = 1
-
     cursor.execute(
         """
         INSERT OR IGNORE INTO Enrollments
@@ -206,20 +205,16 @@ def view_sample_data():
     print("\nSTUDENTS")
     for row in cursor.execute("SELECT * FROM Students"):
         student_id, user_id, full_name, email, program = row
-        
-        full_name = enc.decrypt_field(
-            full_name, key, f"students:{student_id}:full_name"
-        )
-
+           
         email = enc.decrypt_field(
             email, key, f"students:{student_id}:email"
         )
-
+   
         program = enc.decrypt_field(
-            program, key, f"students:{student_id}:program"
-        )
-
-        print(row[0], row[1], full_name, email, program)
+           program, key, f"students:{student_id}:program"
+       )
+   
+        print(student_id, user_id, full_name, email, program)
 
     print("\nCOURSES")
     for row in cursor.execute("SELECT * FROM Courses"):
@@ -232,6 +227,7 @@ def view_sample_data():
             grade, key, f"enrollment:{enrollment_id}:grade"
         )
         print(enrollment_id, student_id, course_id, grade)
+    
 
     print("\nROLES")
     for row in cursor.execute("SELECT * FROM Roles"):
