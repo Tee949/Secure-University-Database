@@ -1,4 +1,5 @@
 import sqlite3
+import encryption as enc
 
 DB_NAME = "university.db"
 
@@ -100,6 +101,7 @@ def create_tables():
 def insert_sample_data():
     conn = get_connection()
     cursor = conn.cursor()
+    key = enc.load_key()
 
     # Add users
     cursor.execute(
@@ -186,14 +188,17 @@ def insert_sample_data():
     )
 
     # Add student profile
+    student_id = 1
     cursor.execute(
-        """
-        INSERT OR IGNORE INTO Students
-        (student_id, user_id, full_name, email, program)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (1, 1, "Sample Student", "student1@university.ca", "Computer Science")
-    )
+            """
+            INSERT OR IGNORE INTO Students
+            (student_id, user_id, full_name, email, program)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (student_id, 1,"sample student", 
+             enc.encrypt_field("student1@university.ca", key, f"students:{student_id}:email"), 
+             enc.encrypt_field("Computer Science", key, f"students:{student_id}:program"))
+        )
 
     # Add course
     cursor.execute(
@@ -206,13 +211,15 @@ def insert_sample_data():
     )
 
     # Add enrollment
+    enrollment_id = 1
     cursor.execute(
         """
         INSERT OR IGNORE INTO Enrollments
         (enrollment_id, student_id, course_id, grade)
         VALUES (?, ?, ?, ?)
         """,
-        (1, 1, 1, "A")
+        (enrollment_id, 1, 1, enc.encrypt_field("A", key, f"enrollment:{enrollment_id}:grade"))
+
     )
 
     conn.commit()
@@ -221,6 +228,7 @@ def insert_sample_data():
 def view_sample_data():
     conn = get_connection()
     cursor = conn.cursor()
+    key = enc.load_key()
 
     print("\nUSERS")
     for row in cursor.execute("SELECT * FROM Users"):
@@ -228,7 +236,17 @@ def view_sample_data():
 
     print("\nSTUDENTS")
     for row in cursor.execute("SELECT * FROM Students"):
-        print(row)
+        student_id, user_id, full_name, email, program = row
+               
+        email = enc.decrypt_field(
+            email, key, f"students:{student_id}:email"
+        )
+       
+        program = enc.decrypt_field(
+           program, key, f"students:{student_id}:program"
+       )
+       
+        print(student_id, user_id, full_name, email, program)
 
     print("\nCOURSES")
     for row in cursor.execute("SELECT * FROM Courses"):
@@ -236,7 +254,11 @@ def view_sample_data():
 
     print("\nENROLLMENTS")
     for row in cursor.execute("SELECT * FROM Enrollments"):
-        print(row)
+        enrollment_id, student_id, course_id, grade = row
+        grade = enc.decrypt_field(
+           grade, key, f"enrollment:{enrollment_id}:grade"
+       )
+        print(enrollment_id, student_id, course_id, grade)
 
     print("\nROLES")
     for row in cursor.execute("SELECT * FROM Roles"):
