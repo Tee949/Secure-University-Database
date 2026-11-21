@@ -6,7 +6,7 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 
-ROOT = Path(__file__).resolve().parent / "Secure-University-Database"
+ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 
 if str(SRC) not in sys.path:
@@ -91,9 +91,25 @@ def run():
                 "SELECT user_id FROM Users WHERE username = ?",
                 ("student1",),
             ).fetchone()[0]
+            instructor_user_id = cursor.execute(
+                "SELECT user_id FROM Users WHERE username = ?",
+                ("instructor1",),
+            ).fetchone()[0]
+            registrar_user_id = cursor.execute(
+                "SELECT user_id FROM Users WHERE username = ?",
+                ("registrar1",),
+            ).fetchone()[0]
+            security_admin_user_id = cursor.execute(
+                "SELECT user_id FROM Users WHERE username = ?",
+                ("secadmin1",),
+            ).fetchone()[0]
             student_id = cursor.execute(
                 "SELECT student_id FROM Students WHERE user_id = ?",
                 (student_user_id,),
+            ).fetchone()[0]
+            enrollment_id = cursor.execute(
+                "SELECT enrollment_id FROM Enrollments WHERE student_id = ?",
+                (student_id,),
             ).fetchone()[0]
 
             authenticated = auth.authenticate_user("student1", "StudentPass1!")
@@ -127,6 +143,174 @@ def run():
                     student_user_id,
                     "student:delete",
                     student_id=student_id,
+                ),
+                results,
+            )
+
+            report(
+                "Instructor can access assigned course",
+                True,
+                access_control.check_access(
+                    instructor_user_id,
+                    "course:read_assigned",
+                    course_id=assigned_course_id,
+                ),
+                results,
+            )
+            report(
+                "Instructor cannot access unassigned course",
+                False,
+                access_control.check_access(
+                    instructor_user_id,
+                    "course:read_assigned",
+                    course_id=unassigned_course_id,
+                ),
+                results,
+            )
+            report(
+                "Instructor can read a student in assigned course",
+                True,
+                access_control.check_access(
+                    instructor_user_id,
+                    "student:read_in_assigned_course",
+                    student_id=student_id,
+                    course_id=assigned_course_id,
+                ),
+                results,
+            )
+            report(
+                "Instructor cannot read student outside assigned course",
+                False,
+                access_control.check_access(
+                    instructor_user_id,
+                    "student:read_in_assigned_course",
+                    student_id=student_id,
+                    course_id=unassigned_course_id,
+                ),
+                results,
+            )
+
+            registrar_permissions = access_control.get_permissions(
+                registrar_user_id
+            )
+            report(
+                "Registrar has student, course, enrollment, and grade permissions",
+                True,
+                {
+                    "student:list",
+                    "student:read_all",
+                    "course:create",
+                    "enrollment:read_all",
+                    "grade:read_all",
+                    "grade:update_all",
+                }.issubset(registrar_permissions),
+                results,
+            )
+            report(
+                "Registrar can access existing student and enrollment records",
+                True,
+                access_control.check_access(
+                    registrar_user_id,
+                    "student:read_all",
+                    student_id=student_id,
+                )
+                and access_control.check_access(
+                    registrar_user_id,
+                    "grade:read_one",
+                    enrollment_id=enrollment_id,
+                ),
+                results,
+            )
+            report(
+                "Registrar cannot manage user roles",
+                False,
+                access_control.has_permission(registrar_user_id, "roles:assign"),
+                results,
+            )
+
+            security_admin_permissions = access_control.get_permissions(
+                security_admin_user_id
+            )
+            report(
+                "Security Administrator has role-management permissions",
+                True,
+                {
+                    "users:list_basic",
+                    "roles:read",
+                    "roles:assign",
+                    "roles:revoke",
+                }.issubset(security_admin_permissions),
+                results,
+            )
+            academic_permissions = set().union(
+                *(
+                    permissions
+                    for role_name, permissions in access_control.ROLE_PERMISSIONS.items()
+                    if role_name != "Security Administrator"
+                )
+            )
+            report(
+                "Security Administrator has no academic permissions",
+                True,
+                academic_permissions.isdisjoint(security_admin_permissions),
+                results,
+            )
+            role_context = {
+                "target_user_id": student_user_id,
+                "role_name": "Instructor",
+            }
+            report(
+                "Security Administrator can authorize a role assignment",
+                True,
+                access_control.check_access(
+                    security_admin_user_id,
+                    "roles:assign",
+                    **role_context,
+                ),
+                results,
+            )
+            report(
+                "Security Administrator cannot revoke an unassigned role",
+                False,
+                access_control.check_access(
+                    security_admin_user_id,
+                    "roles:revoke",
+                    **role_context,
+                ),
+                results,
+            )
+            instructor_role_id = cursor.execute(
+                "SELECT role_id FROM Roles WHERE role_name = ?",
+                ("Instructor",),
+            ).fetchone()[0]
+            cursor.execute(
+                "INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)",
+                (student_user_id, instructor_role_id),
+            )
+            conn.commit()
+            report(
+                "Security Administrator can authorize revoking an assigned role",
+                True,
+                access_control.check_access(
+                    security_admin_user_id,
+                    "roles:revoke",
+                    **role_context,
+                ),
+                results,
+            )
+            cursor.execute(
+                "DELETE FROM UserRoles WHERE user_id = ? AND role_id = ?",
+                (student_user_id, instructor_role_id),
+            )
+            conn.commit()
+            report(
+                "Security Administrator cannot change own role assignment",
+                False,
+                access_control.check_access(
+                    security_admin_user_id,
+                    "roles:assign",
+                    target_user_id=security_admin_user_id,
+                    role_name="Instructor",
                 ),
                 results,
             )
@@ -172,6 +356,46 @@ def run():
                 "Encryption round trip",
                 plaintext,
                 encryption.decrypt_field(token, key, "student:profile"),
+                results,
+            )
+
+            raw_email, raw_program = cursor.execute(
+                "SELECT email, program FROM Students WHERE student_id = ?",
+                (student_id,),
+            ).fetchone()
+            raw_grade = cursor.execute(
+                "SELECT grade FROM Enrollments WHERE enrollment_id = ?",
+                (enrollment_id,),
+            ).fetchone()[0]
+            key = encryption.load_key()
+            report(
+                "Raw database email is unreadable ciphertext",
+                True,
+                raw_email != "student1@university.ca"
+                and encryption.decrypt_field(
+                    raw_email, key, f"students:{student_id}:email"
+                )
+                == "student1@university.ca",
+                results,
+            )
+            report(
+                "Raw database program is unreadable ciphertext",
+                True,
+                raw_program != "Computer Science"
+                and encryption.decrypt_field(
+                    raw_program, key, f"students:{student_id}:program"
+                )
+                == "Computer Science",
+                results,
+            )
+            report(
+                "Raw database grade is unreadable ciphertext",
+                True,
+                raw_grade != "A"
+                and encryption.decrypt_field(
+                    raw_grade, key, f"enrollment:{enrollment_id}:grade"
+                )
+                == "A",
                 results,
             )
 
