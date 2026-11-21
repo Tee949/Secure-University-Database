@@ -349,13 +349,17 @@ def run():
                 results,
             )
 
-            key = encryption.generate_key()
+            generated_key = encryption.generate_key()
             plaintext = "Sample Student|Computer Science"
-            token = encryption.encrypt_field(plaintext, key, "student:profile")
+            token = encryption.encrypt_field(
+                plaintext, generated_key, "student:profile"
+            )
             report(
                 "Encryption round trip",
                 plaintext,
-                encryption.decrypt_field(token, key, "student:profile"),
+                encryption.decrypt_field(
+                    token, generated_key, "student:profile"
+                ),
                 results,
             )
 
@@ -403,7 +407,7 @@ def run():
             tampered_data[12] ^= 1
             tampered_token = base64.b64encode(tampered_data).decode("ascii")
             tampering_rejected = _invalid_tag(
-                tampered_token, key, "student:profile"
+                tampered_token, generated_key, "student:profile"
             )
             report(
                 "Tampered ciphertext is rejected",
@@ -414,7 +418,7 @@ def run():
             report(
                 "Incorrect encryption context is rejected",
                 True,
-                _invalid_tag(token, key, "student:grades"),
+                _invalid_tag(token, generated_key, "student:grades"),
                 results,
             )
             first_loaded_key = encryption.load_key()
